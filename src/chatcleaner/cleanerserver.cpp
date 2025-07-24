@@ -83,9 +83,7 @@ void CleanerServer::newCon()
 		connect(tcpSocket, SIGNAL(readyRead()), this, SLOT(onRead()));
 		connect(tcpSocket, SIGNAL(stateChanged(QAbstractSocket::SocketState)), this, SLOT(socketStateChanged(QAbstractSocket::SocketState)));
 		blockConnection = true;
-#if QT_VERSION >= 0x050100
 		tcpServer->pauseAccepting();
-#endif
 	}
 }
 
@@ -209,9 +207,7 @@ void CleanerServer::socketStateChanged(QAbstractSocket::SocketState state)
 	qDebug() << "Socket state changed to: " << state;
 	if (state == QAbstractSocket::UnconnectedState) {
 		blockConnection = false;
-#if QT_VERSION >= 0x050100
 		tcpServer->resumeAccepting();
-#endif
 	}
 }
 
@@ -229,7 +225,7 @@ void CleanerServer::refreshConfig()
 
 void CleanerServer::sendMessageToClient(ChatCleanerMessage &msg)
 {
-	uint32_t packetSize = msg.ByteSize();
+	uint32_t packetSize = msg.ByteSizeLong();
 	google::protobuf::uint8 *buf = new google::protobuf::uint8[packetSize + CLEANER_NET_HEADER_SIZE];
 	*((uint32_t *)buf) = qToBigEndian(packetSize);
 	msg.SerializeWithCachedSizesToArray(&buf[CLEANER_NET_HEADER_SIZE]);

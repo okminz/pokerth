@@ -45,8 +45,12 @@
 #include <game.h>
 #include <playerinterface.h>
 
-#include <tinyxml.h>
-#include <boost/bind.hpp>
+#include <QDomDocument>
+#include <QDomElement>
+#include <QDomNode>
+#include <QDebug>
+#include <QFile>
+#include <boost/bind/bind.hpp>
 #include <boost/foreach.hpp>
 #include <boost/iostreams/filtering_streambuf.hpp>
 #include <boost/iostreams/copy.hpp>
@@ -140,10 +144,10 @@ ClientStateStartResolve::Enter(boost::shared_ptr<ClientThread> client)
 	ClientContext &context = client->GetContext();
 	ostringstream portStr;
 	portStr << context.GetServerPort();
-	boost::asio::ip::tcp::resolver::query q(context.GetServerAddr(), portStr.str());
 
 	context.GetResolver()->async_resolve(
-		q,
+		context.GetServerAddr(),
+		portStr.str(),
 		boost::bind(&ClientStateStartResolve::HandleResolve,
 					this,
 					boost::asio::placeholders::error,
@@ -158,7 +162,7 @@ ClientStateStartResolve::Exit(boost::shared_ptr<ClientThread> client)
 }
 
 void
-ClientStateStartResolve::HandleResolve(const boost::system::error_code& ec, boost::asio::ip::tcp::resolver::iterator endpoint_iterator,
+ClientStateStartResolve::HandleResolve(const boost::system::error_code& ec, boost::asio::ip::tcp::resolver::results_type endpoint_iterator,
 									   boost::shared_ptr<ClientThread> client)
 {
 	if (!ec && &client->GetState() == this) {
@@ -211,7 +215,7 @@ ClientStateStartServerListDownload::Enter(boost::shared_ptr<ClientThread> client
 	} else {
 		// Download the server list.
 		boost::shared_ptr<DownloadHelper> downloader(new DownloadHelper);
-		downloader->Init(client->GetContext().GetServerListUrl(), tmpServerListPath.directory_string());
+		downloader->Init(client->GetContext().GetServerListUrl(), tmpServerListPath.string());
 		ClientStateDownloadingServerList::Instance().SetDownloadHelper(downloader);
 		client->SetState(ClientStateDownloadingServerList::Instance());
 	}
@@ -243,8 +247,7 @@ ClientStateDownloadingServerList::~ClientStateDownloadingServerList()
 void
 ClientStateDownloadingServerList::Enter(boost::shared_ptr<ClientThread> client)
 {
-	client->GetStateTimer().expires_from_now(
-		milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+	client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 	client->GetStateTimer().async_wait(
 		boost::bind(
 			&ClientStateDownloadingServerList::TimerLoop, this, boost::asio::placeholders::error, client));
@@ -270,8 +273,7 @@ ClientStateDownloadingServerList::TimerLoop(const boost::system::error_code& ec,
 			m_downloadHelper.reset();
 			client->SetState(ClientStateReadingServerList::Instance());
 		} else {
-			client->GetStateTimer().expires_from_now(
-				milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+			client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 			client->GetStateTimer().async_wait(
 				boost::bind(
 					&ClientStateDownloadingServerList::TimerLoop, this, boost::asio::placeholders::error, client));
@@ -303,13 +305,14 @@ ClientStateReadingServerList::Enter(boost::shared_ptr<ClientThread> client)
 	path zippedServerListPath(context.GetCacheDir());
 	zippedServerListPath /= context.GetServerListUrl().substr(context.GetServerListUrl().find_last_of('/') + 1);
 	path xmlServerListPath;
-	if (extension(zippedServerListPath) == ".z") {
-		xmlServerListPath = change_extension(zippedServerListPath, "");
+	if (zippedServerListPath.extension().string() == ".z") {
+		xmlServerListPath = zippedServerListPath;
+		xmlServerListPath.replace_extension("");
 
 		// Unzip the file using zlib.
 		try {
-			std::ifstream inFile(zippedServerListPath.directory_string().c_str(), ios_base::in | ios_base::binary);
-			std::ofstream outFile(xmlServerListPath.directory_string().c_str(), ios_base::out | ios_base::trunc);
+			std::ifstream inFile(zippedServerListPath.string().c_str(), ios_base::in | ios_base::binary);
+			std::ofstream outFile(xmlServerListPath.string().c_str(), ios_base::out | ios_base::trunc);
 			boost::iostreams::filtering_streambuf<boost::iostreams::input> in;
 			in.push(boost::iostreams::zlib_decompressor());
 			in.push(inFile);
@@ -321,56 +324,57 @@ ClientStateReadingServerList::Enter(boost::shared_ptr<ClientThread> client)
 		xmlServerListPath = zippedServerListPath;
 
 	// Parse the server address.
-	TiXmlDocument doc(xmlServerListPath.directory_string());
+	QDomDocument xmlDoc;
+	QFile file(std::filesystem::u8path(xmlServerListPath.string()));
+	if (file.open(QIODevice::ReadOnly) && xmlDoc.setContent(&file)) {
+		file.close();
 
-	if (doc.LoadFile()) {
 		client->ClearServerInfoMap();
 		int serverCount = 0;
 		unsigned lastServerInfoId = 0;
-		TiXmlHandle docHandle(&doc);
-		const TiXmlElement *nextServer = docHandle.FirstChild("ServerList" ).FirstChild("Server").ToElement();
-		while (nextServer) {
+		QDomElement nextServer = xmlDoc.documentElement().firstChildElement("Server");
+
+		while (!nextServer.isNull()) {
 			ServerInfo serverInfo;
 			{
-				int tmpId;
-				nextServer->QueryIntAttribute("id", &tmpId);
+				int tmpId = nextServer.attribute("id").toInt();
+				// nextServer->QueryIntAttribute("id", &tmpId);
 				serverInfo.id = (unsigned)tmpId;
 			}
-			const TiXmlNode *nameNode = nextServer->FirstChild("Name");
-			const TiXmlNode *sponsorNode = nextServer->FirstChild("Sponsor");
-			const TiXmlNode *countryNode = nextServer->FirstChild("Country");
-			const TiXmlNode *addr4Node = nextServer->FirstChild("IPv4Address");
-			const TiXmlNode *addr6Node = nextServer->FirstChild("IPv6Address");
-			const TiXmlNode *sctpNode = nextServer->FirstChild("SCTP");
-			const TiXmlNode *portNode = nextServer->FirstChild("ProtobufPort");
+			QDomElement nameNode = nextServer.firstChildElement("Name");
+			QDomElement sponsorNode = nextServer.firstChildElement("Sponsor");
+			QDomElement countryNode = nextServer.firstChildElement("Country");
+			QDomElement addr4Node = nextServer.firstChildElement("IPv4Address");
+			QDomElement addr6Node = nextServer.firstChildElement("IPv6Address");
+			QDomElement sctpNode = nextServer.firstChildElement("SCTP");
+			QDomElement portNode = nextServer.firstChildElement("ProtobufPort");
 
 			// IPv6 support for avatar servers depends on this address and on libcurl.
-			const TiXmlNode *avatarNode = nextServer->FirstChild("AvatarServerAddress");
+			QDomElement avatarNode = nextServer.firstChildElement("AvatarServerAddress");
 
-			if (!nameNode || !nameNode->ToElement() || !addr4Node || !addr4Node->ToElement()
-					|| !addr6Node || !addr6Node->ToElement() || !portNode || !portNode->ToElement())
+			if (nameNode.isNull() || addr4Node.isNull() || addr6Node.isNull() || portNode.isNull())
 				throw ClientException(__FILE__, __LINE__, ERR_SOCK_INVALID_SERVERLIST_XML, 0);
 
-			serverInfo.name = nameNode->ToElement()->Attribute("value");
-			serverInfo.ipv4addr = addr4Node->ToElement()->Attribute("value");
-			serverInfo.ipv6addr = addr6Node->ToElement()->Attribute("value");
-			portNode->ToElement()->QueryIntAttribute("value", &serverInfo.port);
+			serverInfo.name = nameNode.attribute("value").toStdString();
+			serverInfo.ipv4addr = addr4Node.attribute("value").toStdString();
+			serverInfo.ipv6addr = addr6Node.attribute("value").toStdString();
+			serverInfo.port = portNode.attribute("value").toInt();
 
 			// Optional parameters:
-			if (sponsorNode && sponsorNode->ToElement())
-				serverInfo.sponsor = sponsorNode->ToElement()->Attribute("value");
-			if (countryNode && countryNode->ToElement())
-				serverInfo.country = countryNode->ToElement()->Attribute("value");
-			if (sctpNode && sctpNode->ToElement()) {
+			if (!sponsorNode.isNull())
+				serverInfo.sponsor = sponsorNode.attribute("value").toStdString();
+			if (!countryNode.isNull())
+				serverInfo.country = countryNode.attribute("value").toStdString();
+			if (!sctpNode.isNull()) {
 				int tmpSctp;
-				sctpNode->ToElement()->QueryIntAttribute("value", &tmpSctp);
+				tmpSctp = sctpNode.attribute("value").toInt();
 				serverInfo.supportsSctp = tmpSctp == 1 ? true : false;
 			}
-			if (avatarNode && avatarNode->ToElement())
-				serverInfo.avatarServerAddr = avatarNode->ToElement()->Attribute("value");
+			if (!avatarNode.isNull())
+				serverInfo.avatarServerAddr = avatarNode.attribute("value").toStdString();
 
 			client->AddServerInfo(serverInfo.id, serverInfo);
-			nextServer = nextServer->NextSiblingElement();
+			nextServer = nextServer.nextSiblingElement();
 			lastServerInfoId = serverInfo.id;
 			serverCount++;
 		}
@@ -414,8 +418,7 @@ ClientStateWaitChooseServer::~ClientStateWaitChooseServer()
 void
 ClientStateWaitChooseServer::Enter(boost::shared_ptr<ClientThread> client)
 {
-	client->GetStateTimer().expires_from_now(
-		milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+	client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 	client->GetStateTimer().async_wait(
 		boost::bind(
 			&ClientStateWaitChooseServer::TimerLoop, this, boost::asio::placeholders::error, client));
@@ -437,8 +440,7 @@ ClientStateWaitChooseServer::TimerLoop(const boost::system::error_code& ec, boos
 			client->GetCallback().SignalNetClientConnect(MSG_SOCK_SERVER_LIST_DONE);
 			client->SetState(ClientStateStartResolve::Instance());
 		} else {
-			client->GetStateTimer().expires_from_now(
-				milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+			client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 			client->GetStateTimer().async_wait(
 				boost::bind(
 					&ClientStateWaitChooseServer::TimerLoop, this, boost::asio::placeholders::error, client));
@@ -466,13 +468,12 @@ ClientStateStartConnect::~ClientStateStartConnect()
 void
 ClientStateStartConnect::Enter(boost::shared_ptr<ClientThread> client)
 {
-	client->GetStateTimer().expires_from_now(
-		seconds(CLIENT_CONNECT_TIMEOUT_SEC));
+	client->GetStateTimer().expires_after(seconds(CLIENT_CONNECT_TIMEOUT_SEC));
 	client->GetStateTimer().async_wait(
 		boost::bind(
 			&ClientStateStartConnect::TimerTimeout, this, boost::asio::placeholders::error, client));
 
-	boost::asio::ip::tcp::endpoint endpoint = *m_remoteEndpointIterator;
+	boost::asio::ip::tcp::endpoint endpoint = m_remoteEndpointIterator->endpoint();
 	client->GetContext().GetSessionData()->GetAsioSocket()->async_connect(
 		endpoint,
 		boost::bind(&ClientStateStartConnect::HandleConnect,
@@ -489,25 +490,26 @@ ClientStateStartConnect::Exit(boost::shared_ptr<ClientThread> client)
 }
 
 void
-ClientStateStartConnect::SetRemoteEndpoint(boost::asio::ip::tcp::resolver::iterator endpointIterator)
+ClientStateStartConnect::SetRemoteEndpoint(boost::asio::ip::tcp::resolver::results_type endpointIterator)
 {
-	m_remoteEndpointIterator = endpointIterator;
+	m_remoteEndpointIterator = endpointIterator.begin();
+	m_remoteEndpoint = endpointIterator;
 }
 
 void
-ClientStateStartConnect::HandleConnect(const boost::system::error_code& ec, boost::asio::ip::tcp::resolver::iterator endpoint_iterator,
+ClientStateStartConnect::HandleConnect(const boost::system::error_code& ec, boost::asio::ip::basic_resolver_iterator<boost::asio::ip::tcp> endpoint_iterator,
 									   boost::shared_ptr<ClientThread> client)
 {
 	if (&client->GetState() == this) {
 		if (!ec) {
 			client->GetCallback().SignalNetClientConnect(MSG_SOCK_CONNECT_DONE);
 			client->SetState(ClientStateStartSession::Instance());
-		} else if (endpoint_iterator != boost::asio::ip::tcp::resolver::iterator()) {
+		} else if (endpoint_iterator != m_remoteEndpoint.end()) {
 			// Try next resolve entry.
 			ClientContext &context = client->GetContext();
 			boost::system::error_code ec;
 			context.GetSessionData()->GetAsioSocket()->close(ec);
-			boost::asio::ip::tcp::endpoint endpoint = *endpoint_iterator;
+			boost::asio::ip::tcp::endpoint endpoint = endpoint_iterator->endpoint();
 			context.GetSessionData()->GetAsioSocket()->async_connect(
 				endpoint,
 				boost::bind(&ClientStateStartConnect::HandleConnect,
@@ -999,8 +1001,7 @@ ClientStateWaitEnterLogin::~ClientStateWaitEnterLogin()
 void
 ClientStateWaitEnterLogin::Enter(boost::shared_ptr<ClientThread> client)
 {
-	client->GetStateTimer().expires_from_now(
-		milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+	client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 	client->GetStateTimer().async_wait(
 		boost::bind(
 			&ClientStateWaitEnterLogin::TimerLoop, this, boost::asio::placeholders::error, client));
@@ -1078,8 +1079,7 @@ ClientStateWaitEnterLogin::TimerLoop(const boost::system::error_code& ec, boost:
 				client->SetState(ClientStateWaitAuthChallenge::Instance());
 			}
 		} else {
-			client->GetStateTimer().expires_from_now(
-				milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+			client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 			client->GetStateTimer().async_wait(
 				boost::bind(
 					&ClientStateWaitEnterLogin::TimerLoop, this, boost::asio::placeholders::error, client));
@@ -1412,8 +1412,7 @@ ClientStateSynchronizeStart::~ClientStateSynchronizeStart()
 void
 ClientStateSynchronizeStart::Enter(boost::shared_ptr<ClientThread> client)
 {
-	client->GetStateTimer().expires_from_now(
-		milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+	client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 	client->GetStateTimer().async_wait(
 		boost::bind(
 			&ClientStateSynchronizeStart::TimerLoop, this, boost::asio::placeholders::error, client));
@@ -1442,8 +1441,7 @@ ClientStateSynchronizeStart::TimerLoop(const boost::system::error_code& ec, boos
 
 			client->SetState(ClientStateWaitStart::Instance());
 		} else {
-			client->GetStateTimer().expires_from_now(
-				milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
+			client->GetStateTimer().expires_after(milliseconds(CLIENT_WAIT_TIMEOUT_MSEC));
 			client->GetStateTimer().async_wait(
 				boost::bind(
 					&ClientStateSynchronizeStart::TimerLoop, this, boost::asio::placeholders::error, client));

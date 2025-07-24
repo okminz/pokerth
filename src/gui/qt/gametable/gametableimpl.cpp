@@ -476,6 +476,7 @@ gameTableImpl::gameTableImpl(ConfigFile *c, QMainWindow *parent)
 
 	//fix for away string bug in righttabwidget on windows
 #if (defined _WIN32) || (defined __APPLE__)
+#ifndef GUI_800x480
 	tabWidget_Right->setTabText(0, " "+tabWidget_Right->tabText(0)+" ");
 	tabWidget_Right->setTabText(1, " "+tabWidget_Right->tabText(1)+" ");
 	tabWidget_Right->setTabText(2, " "+tabWidget_Right->tabText(2)+" ");
@@ -483,12 +484,12 @@ gameTableImpl::gameTableImpl(ConfigFile *c, QMainWindow *parent)
 	tabWidget_Left->setTabText(1, " "+tabWidget_Left->tabText(1)+" ");
 	tabWidget_Left->setTabText(2, " "+tabWidget_Left->tabText(2)+" ");
 	tabWidget_Left->setTabText(3, " "+tabWidget_Left->tabText(3)+" ");
-
+#endif
 #endif
 
 	//resize stop-button depending on translation
 	QFontMetrics tempMetrics = this->fontMetrics();
-	int width = tempMetrics.width(tr("Stop"));
+	int width = tempMetrics.horizontalAdvance(tr("Stop"));
 
 	//Clear Focus
 #ifdef GUI_800x480
@@ -1838,7 +1839,7 @@ void gameTableImpl::provideMyActions(int mode)
 
 
 		//if value changed on bet/raise button --> uncheck to prevent unwanted actions
-		int lastBetValue = lastPushButtonBetRaiseString.simplified().remove(QRegExp("[^0-9]")).toInt();
+		int lastBetValue = lastPushButtonBetRaiseString.simplified().remove(QRegularExpression("[^0-9]")).toInt();
 
 		if((lastBetValue < horizontalSlider_bet->minimum() && pushButton_BetRaise->isChecked())) {
 
@@ -2065,7 +2066,7 @@ int gameTableImpl::getMyCallAmount()
 int gameTableImpl::getBetRaisePushButtonValue()
 {
 
-	int betValue = pushButton_BetRaise->text().simplified().remove(QRegExp("[^0-9]")).toInt();
+	int betValue = pushButton_BetRaise->text().simplified().remove(QRegularExpression("[^0-9]")).toInt();
 	return betValue;
 }
 
@@ -2530,6 +2531,7 @@ void gameTableImpl::postRiverRunAnimation2()
 
 	if(nonfoldPlayersCounter!=1) {
 
+		label_WinningCombination->setText(CardsValue::determineHandName(currentGame->getCurrentHand()->getCurrentBeRo()->getHighestCardsValue(), activePlayerList).c_str());
 		if(!flipHolecardsAllInAlreadyDone) {
 
 			for (it_c=activePlayerList->begin(); it_c!=activePlayerList->end(); ++it_c) {
@@ -2815,7 +2817,7 @@ void gameTableImpl::postRiverRunAnimation6()
 				pushButton_break->setDisabled(false);
 #endif
 				QFontMetrics tempMetrics = this->fontMetrics();
-				int width = tempMetrics.width(tr("Start"));
+				int width = tempMetrics.horizontalAdvance(tr("Start"));
 #ifdef GUI_800x480
 				tabs.pushButton_break->setMinimumSize(width+10,20);
 				tabs.pushButton_break->setText(tr("Start"));
@@ -2914,7 +2916,7 @@ void gameTableImpl::startNewHand()
 #endif
 
 			QFontMetrics tempMetrics = this->fontMetrics();
-			int width = tempMetrics.width(tr("Start"));
+			int width = tempMetrics.horizontalAdvance(tr("Start"));
 #ifdef GUI_800x480
 			tabs.pushButton_break->setMinimumSize(width+10,20);
 			tabs.pushButton_break->setText(tr("Start"));
@@ -2994,7 +2996,7 @@ void gameTableImpl::nextRoundCleanGui()
 #endif
 		blinkingStartButtonAnimationTimer->stop();
 		QFontMetrics tempMetrics = this->fontMetrics();
-		int width = tempMetrics.width(tr("Stop"));
+		int width = tempMetrics.horizontalAdvance(tr("Stop"));
 #ifdef GUI_800x480
 		tabs.pushButton_break->setMinimumSize(width+10,20);
 		tabs.pushButton_break->setText(tr("Stop"));
@@ -3017,6 +3019,8 @@ void gameTableImpl::nextRoundCleanGui()
 	resetMyButtonsCheckStateMemory();
 	clearMyButtons();
 	pushButton_showMyCards->hide();
+	label_WinningCombination->clear();
+	update();
 }
 
 void gameTableImpl::stopTimer()
@@ -3088,7 +3092,7 @@ void gameTableImpl::breakButtonClicked()
 		//Set default Color
 		myGameTableStyle->setBreakButtonStyle(tabs.pushButton_break,0);
 		QFontMetrics tempMetrics = this->fontMetrics();
-		int width = tempMetrics.width(tr("Stop"));
+		int width = tempMetrics.horizontalAdvance(tr("Stop"));
 		tabs.pushButton_break->setMinimumSize(width+10,20);
 
 		tabs.pushButton_break->setText(tr("Stop"));
@@ -3104,7 +3108,7 @@ void gameTableImpl::breakButtonClicked()
 		//Set default Color
 		myGameTableStyle->setBreakButtonStyle(pushButton_break,0);
 		QFontMetrics tempMetrics = this->fontMetrics();
-		int width = tempMetrics.width(tr("Stop"));
+		int width = tempMetrics.horizontalAdvance(tr("Stop"));
 		pushButton_break->setMinimumSize(width+10,20);
 
 		pushButton_break->setText(tr("Stop"));
@@ -3524,7 +3528,7 @@ void gameTableImpl::localGameModification()
 	pushButton_break->show();
 #endif
 	QFontMetrics tempMetrics = this->fontMetrics();
-	int width = tempMetrics.width(tr("Stop"));
+	int width = tempMetrics.horizontalAdvance(tr("Stop"));
 #ifdef GUI_800x480
 	tabs.pushButton_break->setText(tr("Stop"));
 	tabs.pushButton_break->setMinimumSize(width+10,20);
@@ -3587,7 +3591,7 @@ void gameTableImpl::networkGameModification()
 		pushButton_break->show();
 #endif
 		QFontMetrics tempMetrics = this->fontMetrics();
-		int width = tempMetrics.width(tr("Lobby"));
+		int width = tempMetrics.horizontalAdvance(tr("Lobby"));
 #ifdef GUI_800x480
 		tabs.pushButton_break->setText(tr("Lobby"));
 		tabs.pushButton_break->setMinimumSize(width+10,20);
@@ -4117,6 +4121,7 @@ void gameTableImpl::refreshGameTableStyle()
 	myGameTableStyle->setBigFontBoardStyle(textLabel_handLabel);
 	myGameTableStyle->setBigFontBoardStyle(label_Pot);
 #endif
+	myGameTableStyle->setBigFontBoardStyle(label_WinningCombination);
 	myGameTableStyle->setCardHolderStyle(label_CardHolder0,0);
 	myGameTableStyle->setCardHolderStyle(label_CardHolder1,0);
 	myGameTableStyle->setCardHolderStyle(label_CardHolder2,0);

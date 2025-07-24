@@ -32,9 +32,7 @@
 #define MYSLIDER_H
 
 #include <QtGui>
-#if QT_VERSION >= 0x050000
 #include <QtWidgets>
-#endif
 
 /*
 * This QSlider Extension was sponsored by: AZEVEDO Filipe aka Nox P@sNox <pasnox@gmail.com>
@@ -47,15 +45,9 @@ class Slider : public QSlider
 	Q_OBJECT
 
 public:
-	Slider( QWidget* parent = 0 )
-		: QSlider( parent )
-	{
-	}
+	Slider( QWidget*);
 
-	Slider( Qt::Orientation orientation, QWidget* parent = 0 )
-		: QSlider( orientation, parent )
-	{
-	}
+	Slider( Qt::Orientation, QWidget*);
 
 protected:
 	int pixelPosToRangeValue(int pos) const   // getted from QSlider.cpp with little adapt

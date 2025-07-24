@@ -30,7 +30,7 @@
  *****************************************************************************/
 
 #include <boost/asio.hpp>
-#include <boost/bind.hpp>
+#include <boost/bind/bind.hpp>
 #include <algorithm>
 
 #include <net/servergame.h>
@@ -46,6 +46,7 @@
 #include <localenginefactory.h>
 #include <tools.h>
 #include <configfile.h>
+#include <random>
 
 
 #define SERVER_CHECK_VOTE_KICK_INTERVAL_MSEC	500
@@ -281,8 +282,7 @@ ServerGame::TimerVoteKick(const boost::system::error_code &ec)
 				// This petition has ended.
 				m_voteKickData.reset();
 			}
-			m_voteKickTimer.expires_from_now(
-				milliseconds(SERVER_CHECK_VOTE_KICK_INTERVAL_MSEC));
+			m_voteKickTimer.expires_after(milliseconds(SERVER_CHECK_VOTE_KICK_INTERVAL_MSEC));
 			m_voteKickTimer.async_wait(
 				boost::bind(
 					&ServerGame::TimerVoteKick, shared_from_this(), boost::asio::placeholders::error));
@@ -293,11 +293,13 @@ ServerGame::TimerVoteKick(const boost::system::error_code &ec)
 PlayerDataList
 ServerGame::InternalStartGame()
 {
+	LOG_ERROR("InternalStartGame() entered.");
 	// Initialize the game.
 	PlayerDataList playerData(GetFullPlayerDataList());
 
 	if (playerData.size() >= 2) {
 		// Set DB Backend.
+		// @TODO: check for wec or bbc game with bbcbot as creator
 		if (GetGameData().gameType == GAME_TYPE_RANKING)
 			m_database = GetLobbyThread().GetDatabase();
 		else
@@ -307,7 +309,9 @@ ServerGame::InternalStartGame()
 		// Note: This does not use a cryptographically strong
 		// random number generator.
 		vector<boost::shared_ptr<PlayerData> > tmpData(playerData.begin(), playerData.end());
-		random_shuffle(tmpData.begin(), tmpData.end());
+		std::random_device rd;
+		mt19937 rng(rd());
+		shuffle(tmpData.begin(), tmpData.end(), rng);
 		copy(tmpData.begin(), tmpData.end(), playerData.begin());
 
 		// Set order of players.
@@ -346,6 +350,12 @@ ServerGame::InternalStartGame()
 
 		GetDatabase().AsyncCreateGame(GetId(), GetName());
 		InitRankingMap(playerData);
+
+		// @TODO: here to save last_games with mysql per player
+
+		if (GetGameData().gameType == GAME_TYPE_RANKING)
+			StoreLastGames(playerData);
+		
 	}
 	return playerData;
 }
@@ -443,6 +453,26 @@ ServerGame::StoreAndResetRanking()
 }
 
 void
+ServerGame::StoreLastGames(const PlayerDataList &playerDataList)
+{
+	// Store players lastgames in database.
+	PlayerDataList::const_iterator i = playerDataList.begin();
+	PlayerDataList::const_iterator end = playerDataList.end();
+	while (i != end) {
+		boost::shared_ptr<PlayerData> tmpPlayer(*i);
+		// tmpPlayer->GetUniqueId()
+		tmpPlayer->AddPlayerLastGame((long)time(NULL));
+		LOG_ERROR("TimeStamp stored: " << tmpPlayer->GetPlayerLastGames().back());
+		std::vector<long> last_games = tmpPlayer->GetPlayerLastGames();
+		LOG_ERROR("Ready for storing vector for player " << tmpPlayer->GetDBId() << " - lastGameTs " << last_games.back());
+		if(tmpPlayer->GetDBId() != DB_ID_INVALID){
+			GetDatabase().SetPlayerLastGames(GetId(), tmpPlayer->GetDBId(), last_games, GetSessionManager().GetSessionByUniquePlayerId(tmpPlayer->GetUniqueId())->GetClientAddr());
+		}
+		++i;
+	}
+}
+
+void
 ServerGame::RemoveAutoLeavePlayers()
 {
 	boost::mutex::scoped_lock lock(m_autoLeavePlayerListMutex);
@@ -520,8 +550,7 @@ ServerGame::InternalAskVoteKick(boost::shared_ptr<SessionData> byWhom, unsigned 
 					netStartPetition->set_numvotesneededtokick(m_voteKickData->numVotesToKick);
 					SendToAllPlayers(packet, SessionData::Game);
 
-					m_voteKickTimer.expires_from_now(
-						milliseconds(SERVER_CHECK_VOTE_KICK_INTERVAL_MSEC));
+					m_voteKickTimer.expires_after(milliseconds(SERVER_CHECK_VOTE_KICK_INTERVAL_MSEC));
 					m_voteKickTimer.async_wait(
 						boost::bind(
 							&ServerGame::TimerVoteKick, shared_from_this(), boost::asio::placeholders::error));

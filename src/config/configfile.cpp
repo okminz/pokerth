@@ -32,7 +32,10 @@
 #include "configfile.h"
 #include <qttoolsinterface.h>
 #include <core/loghelper.h>
-#include <tinyxml.h>
+#include <QDomDocument>
+#include <QDomElement>
+#include <QDebug>
+#include <QFile>
 
 #define MODUS 0711
 
@@ -53,7 +56,6 @@
 
 using namespace std;
 
-
 ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 {
 
@@ -66,15 +68,18 @@ ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 	// !!!! Revisionsnummer der Configdefaults !!!!!
 	configRev = 104;
 
-	//standard defaults
+	// standard defaults
 	logOnOffDefault = "1";
 
 	// Pfad und Dateinamen setzen
 #ifdef _WIN32
 	const char *appDataPath = getenv("AppData");
-	if (appDataPath && appDataPath[0] != 0) {
+	if (appDataPath && appDataPath[0] != 0)
+	{
 		configFileName = appDataPath;
-	} else {
+	}
+	else
+	{
 		const int MaxPathSize = 1024;
 		char curDir[MaxPathSize + 1];
 		curDir[0] = 0;
@@ -85,12 +90,15 @@ ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 		ofstream tmpFile;
 		const char *tmpFileName = "pokerth_test.tmp";
 		tmpFile.open((configFileName + "\\" + tmpFileName).c_str());
-		if (tmpFile) {
+		if (tmpFile)
+		{
 			// Erfolgreich, Verzeichnis beschreibbar.
 			// Datei wieder loeschen.
 			tmpFile.close();
 			remove((configFileName + "\\" + tmpFileName).c_str());
-		} else {
+		}
+		else
+		{
 			// Fehlgeschlagen, Verzeichnis nicht beschreibbar
 			curDir[0] = 0;
 			GetTempPathA(MaxPathSize, curDir);
@@ -98,7 +106,7 @@ ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 			configFileName = curDir;
 		}
 	}
-	//define app-dir
+	// define app-dir
 	configFileName += "\\pokerth\\";
 	////define log-dir
 	logDir = configFileName;
@@ -110,16 +118,21 @@ ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 	cacheDir = configFileName;
 	cacheDir += "cache\\";
 
-	//create directories on first start of app
+	// create directories on first start of app
 	_mkdir(configFileName.c_str());
 	_mkdir(logDir.c_str());
 	_mkdir(dataDir.c_str());
 	_mkdir(cacheDir.c_str());
 
 #else
-	//define app-dir
-	const char *homePath = getenv("HOME");
-	if(homePath) {
+	// define app-dir
+	const char *homePath = getenv("XDG_CONFIG_HOME");
+	if (homePath == NULL)
+	{
+		homePath = getenv("HOME");
+	}
+	if (homePath)
+	{
 		configFileName = homePath;
 #ifndef ANDROID
 		configFileName += "/.pokerth/";
@@ -133,8 +146,8 @@ ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 		////define cache-dir
 		cacheDir = configFileName;
 		cacheDir += "cache/";
-		//create directories on first start of app
-		mkdir(configFileName.c_str(), MODUS) ;
+		// create directories on first start of app
+		mkdir(configFileName.c_str(), MODUS);
 		mkdir(logDir.c_str(), MODUS);
 		mkdir(dataDir.c_str(), MODUS);
 		mkdir(cacheDir.c_str(), MODUS);
@@ -312,48 +325,75 @@ ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 	configList.push_back(ConfigInfo("DBServerEncryptionKey", CONFIG_TYPE_STRING, ""));
 	configList.push_back(ConfigInfo("GameNameBadWordList", CONFIG_TYPE_STRING_LIST, "Regex"));
 	configList.push_back(ConfigInfo("ServerRestrictGuestLogin", CONFIG_TYPE_INT, "0"));
+	configList.push_back(ConfigInfo("ServerLimitRankNum", CONFIG_TYPE_INT, "4"));
+	configList.push_back(ConfigInfo("ServerLimitRankPeriod", CONFIG_TYPE_INT, "60"));
 
-	//fill tempList firstTime
+	// fill tempList firstTime
 	configBufferList = configList;
 
 	// 	cout << configTempList[3].name << " " << configTempList[10].defaultValue << endl;
 
-	if(!noWriteAccess) {
+	if (!noWriteAccess)
+	{
 		configFileName += "config.xml";
 
-		//Prüfen ob Configfile existiert --> sonst anlegen
-		TiXmlDocument doc(configFileName);
-		if(!doc.LoadFile()) {
+		QDomDocument xmlDoc;
+		QFile file(std::filesystem::u8path(configFileName));
+		if (!file.open(QIODevice::ReadOnly) || !xmlDoc.setContent(&file))
+		{
+			file.close();
 			myConfigState = NONEXISTING;
 			updateConfig(myConfigState);
-		} else {
-			//Check if config revision and AppDataDir is ok. Otherwise --> update()
-			int tempRevision = 0;
-			string tempAppDataPath ("");
+		}
+		else
+		{
+			file.close();
 
-			TiXmlHandle docHandle( &doc );
-			TiXmlElement* confRevision = docHandle.FirstChild( "PokerTH" ).FirstChild( "Configuration" ).FirstChild( "ConfigRevision" ).ToElement();
-			if ( confRevision ) {
-				confRevision->QueryIntAttribute("value", &tempRevision );
+			// Check if config revision and AppDataDir is ok. Otherwise --> update()
+			int tempRevision = 0;
+			string tempAppDataPath("");
+
+			QDomElement confRevision = xmlDoc.documentElement().firstChildElement("Configuration").firstChildElement("ConfigRevision");
+			if (!confRevision.isNull())
+			{
+				// confRevision->QueryIntAttribute("value", &tempRevision );
+				tempRevision = confRevision.attribute("value").toInt();
 			}
-			TiXmlElement* confAppDataPath = docHandle.FirstChild( "PokerTH" ).FirstChild( "Configuration" ).FirstChild( "AppDataDir" ).ToElement();
-			if ( confAppDataPath ) {
-				const char *tmpStr = confAppDataPath->Attribute("value");
-				if (tmpStr) tempAppDataPath = tmpStr;
-				//if appdatapath changes directly update it here not in UpdateConfig()
+
+			QDomElement confAppDataPath = xmlDoc.documentElement().firstChildElement("Configuration").firstChildElement("AppDataDir");
+
+			if (!confAppDataPath.isNull())
+			{
+				// const char *tmpStr = confAppDataPath.attribute("value");
+				// if (tmpStr) tempAppDataPath = tmpStr;
+				QString tempAppDataPath = confAppDataPath.attribute("value");
+				// if appdatapath changes directly update it here not in UpdateConfig()
 #ifdef ANDROID
-				if(tempAppDataPath != ":/android/android-data/") {
-					confAppDataPath->SetAttribute("value", ":/android/android-data/");
+				if (tempAppDataPath != ":/android/android-data/")
+				{
+					confAppDataPath.setAttribute("value", ":/android/android-data/");
 #else
-				if(tempAppDataPath != myQtToolsInterface->getDataPathStdString(myArgv0)) {
-					confAppDataPath->SetAttribute("value", myQtToolsInterface->stringToUtf8(myQtToolsInterface->getDataPathStdString(myArgv0)));
+				if (tempAppDataPath != QString::fromStdString(myQtToolsInterface->getDataPathStdString(myArgv0)))
+				{
+					confAppDataPath.setAttribute("value", QString::fromStdString(myQtToolsInterface->stringToUtf8(myQtToolsInterface->getDataPathStdString(myArgv0))));
 #endif
-					doc.SaveFile( configFileName );
+					QFile file(QString::fromStdString(configFileName));
+					if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+					{
+						qDebug("Failed to open file for writing.");
+					}
+					else
+					{
+						QTextStream stream(&file);
+						stream << xmlDoc.toString();
+					}
+					file.close();
 				}
 			}
-			if (tempRevision < configRev) {
+			if (tempRevision < configRev)
+			{
 				myConfigState = OLD;
-				updateConfig(myConfigState) ;
+				updateConfig(myConfigState);
 			}
 		}
 
@@ -362,63 +402,67 @@ ConfigFile::ConfigFile(char *argv0, bool readonly) : noWriteAccess(readonly)
 	}
 }
 
-
 ConfigFile::~ConfigFile()
 {
 	delete myQtToolsInterface;
 	myQtToolsInterface = 0;
-
 }
-
 
 void ConfigFile::fillBuffer()
 {
 
 	boost::recursive_mutex::scoped_lock lock(m_configMutex);
 
-	string tempString1("");
-	string tempString2("");
+	QString tempString1("");
+	QString tempString2("");
 
-	TiXmlDocument doc(configFileName);
+	QDomDocument xmlDoc;
+	QFile file(std::filesystem::u8path(configFileName));
+	if (file.open(QIODevice::ReadOnly) && xmlDoc.setContent(&file))
+	{
+		file.close();
 
-	if(doc.LoadFile()) {
-		TiXmlHandle docHandle( &doc );
+		for (size_t i = 0; i < configBufferList.size(); i++)
+		{
 
-		for (size_t i=0; i<configBufferList.size(); i++) {
+			QDomElement conf = xmlDoc.documentElement().firstChildElement("Configuration").firstChildElement(QString::fromStdString(configList[i].name));
+			if (!conf.isNull())
+			{
 
-			TiXmlElement* conf = docHandle.FirstChild( "PokerTH" ).FirstChild( "Configuration" ).FirstChild( configList[i].name ).ToElement();
+				QString tmpStr1 = conf.attribute("value", "");
+				if (tmpStr1 != "")
+					tempString1 = tmpStr1;
+				configBufferList[i].defaultValue = tempString1.toStdString();
 
-			if ( conf ) {
-
-				const char *tmpStr1 = conf->Attribute("value");
-				if (tmpStr1) tempString1 = tmpStr1;
-				configBufferList[i].defaultValue = tempString1;
-
-				const char *tmpStr2 = conf->Attribute("type");
-				if (tmpStr2) {
+				QString tmpStr2 = conf.attribute("type");
+				if (tmpStr2 != "")
+				{
 					tempString2 = tmpStr2;
-					if(tempString2 == "list") {
+					if (tempString2 == "list")
+					{
 
-						list<string> tempStringList2;
+						list<std::string> tempStringList2;
 
-						TiXmlElement* confList = docHandle.FirstChild( "PokerTH" ).FirstChild( "Configuration" ).FirstChild( configList[i].name ).FirstChild().ToElement();
+						QDomElement confList = xmlDoc.documentElement().firstChildElement("Configuration").firstChildElement(QString::fromStdString(configList[i].name)).firstChildElement();
 
-						for( ; confList; confList=confList->NextSiblingElement()) {
-							tempStringList2.push_back(confList->Attribute("value"));
+						for (QDomElement n = confList.firstChildElement(); !n.isNull(); n = n.nextSiblingElement())
+						{
+							tempStringList2.push_back(n.attribute("value").toStdString());
 						}
 
 						configBufferList[i].defaultListValue = tempStringList2;
 					}
 				}
-
-
-			} else {
+			}
+			else
+			{
 				LOG_ERROR("Could not find the root element in the config file!");
 			}
 
-			// 			cout << configBufferList[i].name << " " << configBufferList[i].defaultValue << endl;
+			// cout << configBufferList[i].name << " " << configBufferList[i].defaultValue << endl;
 		}
 	}
+	file.close();
 }
 
 void ConfigFile::checkAndCorrectBuffer()
@@ -433,16 +477,19 @@ void ConfigFile::checkAndCorrectPlayerNames()
 	// Verify that the player names are uniquely set.
 	set<string> playerNames;
 	playerNames.insert(readConfigString("MyName"));
-	for(int i = 1; i <= 9; i++) {
+	for (int i = 1; i <= 9; i++)
+	{
 		ostringstream opponentVar;
 		opponentVar << "Opponent" << i << "Name";
 		playerNames.insert(readConfigString(opponentVar.str()));
 	}
-	if (playerNames.size() < 10 || playerNames.find("") != playerNames.end()) {
+	if (playerNames.size() < 10 || playerNames.find("") != playerNames.end())
+	{
 		// The set contains less than 10 players or an empty player name.
 		// Reset to default player names.
 		writeConfigString("MyName", "Human Player");
-		for(int i = 1; i <= 9; i++) {
+		for (int i = 1; i <= 9; i++)
+		{
 			ostringstream opponentVar;
 			ostringstream opponentName;
 			opponentVar << "Opponent" << i << "Name";
@@ -457,42 +504,56 @@ void ConfigFile::writeBuffer() const
 
 	boost::recursive_mutex::scoped_lock lock(m_configMutex);
 
-	//write buffer to disc if enabled
-	if(!noWriteAccess) {
-		TiXmlDocument doc;
-		TiXmlDeclaration * decl = new TiXmlDeclaration( "1.0", "UTF-8", "");
-		doc.LinkEndChild( decl );
+	// write buffer to disc if enabled
+	if (!noWriteAccess)
+	{
 
-		TiXmlElement * root = new TiXmlElement( "PokerTH" );
-		doc.LinkEndChild( root );
+		QDomDocument xmlDoc;
+		QDomProcessingInstruction xmlVers = xmlDoc.createProcessingInstruction("xml", "version=\"1.0\" encoding='utf-8'");
+		xmlDoc.appendChild(xmlVers);
 
-		TiXmlElement * config;
-		config = new TiXmlElement( "Configuration" );
-		root->LinkEndChild( config );
+		QDomElement root = xmlDoc.createElement("PokerTH");
+		xmlDoc.appendChild(root);
+
+		QDomElement config = xmlDoc.createElement("Configuration");
+		root.appendChild(config);
 
 		size_t i;
 
-		for (i=0; i<configBufferList.size(); i++) {
-			TiXmlElement *tmpElement = new TiXmlElement(configBufferList[i].name);
-			config->LinkEndChild( tmpElement );
-			tmpElement->SetAttribute("value", configBufferList[i].defaultValue);
+		for (i = 0; i < configBufferList.size(); i++)
+		{
 
-			if(configBufferList[i].type == CONFIG_TYPE_INT_LIST || configBufferList[i].type == CONFIG_TYPE_STRING_LIST) {
+			QDomElement tmpElement = xmlDoc.createElement(QString::fromStdString(configBufferList[i].name));
+			config.appendChild(tmpElement);
+			tmpElement.setAttribute("value", QString::fromStdString(configBufferList[i].defaultValue));
 
-				tmpElement->SetAttribute("type", "list");
+			if (configBufferList[i].type == CONFIG_TYPE_INT_LIST || configBufferList[i].type == CONFIG_TYPE_STRING_LIST)
+			{
+
+				tmpElement.setAttribute("type", "list");
 				list<string> tempList = configBufferList[i].defaultListValue;
 				list<string>::iterator it;
-				for(it = tempList.begin(); it != tempList.end(); ++it) {
+				for (it = tempList.begin(); it != tempList.end(); ++it)
+				{
 
-					TiXmlElement *tmpSubElement = new TiXmlElement(configBufferList[i].defaultValue);
-					tmpElement->LinkEndChild( tmpSubElement );
-					tmpSubElement->SetAttribute("value", *it);
+					QDomElement tmpSubElement = xmlDoc.createElement(QString::fromStdString(configBufferList[i].defaultValue));
+					tmpElement.appendChild(tmpSubElement);
+					tmpSubElement.setAttribute("value", QString::fromStdString(*it));
 				}
-
 			}
 		}
 
-		doc.SaveFile( configFileName );
+		QFile file(QString::fromStdString(configFileName));
+		if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+		{
+			qDebug("Failed to open file for writing.");
+		}
+		else
+		{
+			QTextStream stream(&file);
+			stream << xmlDoc.toString();
+		}
+		file.close();
 	}
 }
 
@@ -503,165 +564,206 @@ void ConfigFile::updateConfig(ConfigState myConfigState)
 
 	size_t i;
 
-	if(myConfigState == NONEXISTING) {
+	if (myConfigState == NONEXISTING)
+	{
 
-		//Create a new ConfigFile!
-		TiXmlDocument doc;
-		TiXmlDeclaration * decl = new TiXmlDeclaration( "1.0", "UTF-8", "");
-		doc.LinkEndChild( decl );
+		QDomDocument xmlDoc;
+		QDomProcessingInstruction xmlVers = xmlDoc.createProcessingInstruction("xml", "version=\"1.0\" encoding='utf-8'");
+		xmlDoc.appendChild(xmlVers);
 
-		TiXmlElement * root = new TiXmlElement( "PokerTH" );
-		doc.LinkEndChild( root );
+		QDomElement root = xmlDoc.createElement("PokerTH");
+		xmlDoc.appendChild(root);
 
-		TiXmlElement * config;
-		config = new TiXmlElement( "Configuration" );
-		root->LinkEndChild( config );
+		QDomElement config = xmlDoc.createElement("Configuration");
+		root.appendChild(config);
 
-		for (i=0; i<configList.size(); i++) {
-			TiXmlElement *tmpElement = new TiXmlElement(configList[i].name);
-			config->LinkEndChild( tmpElement );
-			tmpElement->SetAttribute("value", myQtToolsInterface->stringToUtf8(configList[i].defaultValue));
+		for (i = 0; i < configList.size(); i++)
+		{
+			QDomElement tmpElement = xmlDoc.createElement(QString::fromStdString(configList[i].name));
+			config.appendChild(tmpElement);
+			tmpElement.setAttribute("value", QString::fromStdString(configList[i].defaultValue));
 
-			if(configList[i].type == CONFIG_TYPE_INT_LIST || configBufferList[i].type == CONFIG_TYPE_STRING_LIST) {
+			if (configList[i].type == CONFIG_TYPE_INT_LIST || configList[i].type == CONFIG_TYPE_STRING_LIST)
+			{
 
-				tmpElement->SetAttribute("type", "list");
+				tmpElement.setAttribute("type", "list");
 				list<string> tempList = configList[i].defaultListValue;
 				list<string>::iterator it;
-				for(it = tempList.begin(); it != tempList.end(); ++it) {
+				for (it = tempList.begin(); it != tempList.end(); ++it)
+				{
 
-					TiXmlElement *tmpSubElement = new TiXmlElement(configList[i].defaultValue);
-					tmpElement->LinkEndChild( tmpSubElement );
-					tmpSubElement->SetAttribute("value", *it);
+					QDomElement tmpSubElement = xmlDoc.createElement(QString::fromStdString(configBufferList[i].defaultValue));
+					tmpElement.appendChild(tmpSubElement);
+					tmpSubElement.setAttribute("value", QString::fromStdString(*it));
 				}
 			}
 		}
-		doc.SaveFile( configFileName );
+		QFile file(QString::fromStdString(configFileName));
+		if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+		{
+			qDebug("Failed to open file for writing.");
+		}
+		else
+		{
+			QTextStream stream(&file);
+			stream << xmlDoc.toString();
+		}
+		file.close();
 	}
 
-	if(myConfigState == OLD) {
+	if (myConfigState == OLD)
+	{
 
-		TiXmlDocument oldDoc(configFileName);
-
-		//load the old one
-		if(oldDoc.LoadFile()) {
+		// load the old one
+		QDomDocument oldDoc;
+		QFile file(std::filesystem::u8path(configFileName));
+		if (file.open(QIODevice::ReadOnly) && oldDoc.setContent(&file))
+		{
+			file.close();
 
 			string tempString1("");
 			string tempString2("");
 
-			TiXmlDocument newDoc;
+			QDomDocument newDoc;
 
-			//Create the new one
-			TiXmlDeclaration * decl = new TiXmlDeclaration( "1.0", "UTF-8", "");
-			newDoc.LinkEndChild( decl );
+			QDomProcessingInstruction xmlVers = newDoc.createProcessingInstruction("xml", "version=\"1.0\" encoding='utf-8'");
+			newDoc.appendChild(xmlVers);
 
-			TiXmlElement * root = new TiXmlElement( "PokerTH" );
-			newDoc.LinkEndChild( root );
+			QDomElement root = newDoc.createElement("PokerTH");
+			newDoc.appendChild(root);
 
-			TiXmlElement * config;
-			config = new TiXmlElement( "Configuration" );
-			root->LinkEndChild( config );
+			QDomElement config = newDoc.createElement("Configuration");
+			root.appendChild(config);
 
-			//change configRev and AppDataPath
+			// change configRev and AppDataPath
 			std::list<std::string> noUpdateElemtsList;
 
-			TiXmlElement * confElement0 = new TiXmlElement( "ConfigRevision" );
-			config->LinkEndChild( confElement0 );
-			confElement0->SetAttribute("value", configRev);
+			QDomElement confElement0 = newDoc.createElement("ConfigRevision");
+			config.appendChild(confElement0);
+			confElement0.setAttribute("value", configRev);
+
 			noUpdateElemtsList.push_back("ConfigRevision");
 
-			TiXmlElement * confElement1 = new TiXmlElement( "AppDataDir" );
-			config->LinkEndChild( confElement1 );
-			confElement1->SetAttribute("value", myQtToolsInterface->stringToUtf8(myQtToolsInterface->getDataPathStdString(myArgv0)));
+			QDomElement confElement1 = newDoc.createElement("AppDataDir");
+			config.appendChild(confElement1);
+			confElement1.setAttribute("value", QString::fromStdString(myQtToolsInterface->stringToUtf8(myQtToolsInterface->getDataPathStdString(myArgv0))));
 			noUpdateElemtsList.push_back("AppDataDir");
 
 			///////// VERSION HACK SECTION ///////////////////////
-			//this is the right place for special version depending config hacks:
-			//0.9.1 - log interval needs to be set to 1 instead of 0
-			if (configRev >= 95 && configRev <= 98) { // this means 0.9.1 or 0.9.2 or 1.0
-				TiXmlElement * confElement2 = new TiXmlElement( "LogInterval" );
-				config->LinkEndChild( confElement2 );
-				confElement2->SetAttribute("value", 1);
+			// this is the right place for special version depending config hacks:
+			// 0.9.1 - log interval needs to be set to 1 instead of 0
+			if (configRev >= 95 && configRev <= 98)
+			{ // this means 0.9.1 or 0.9.2 or 1.0
+				QDomElement confElement2 = newDoc.createElement("LogInterval");
+				config.appendChild(confElement2);
+				confElement2.setAttribute("value", 1);
 				noUpdateElemtsList.push_back("LogInterval");
 			}
 
-			if (configRev == 98) { // this means 1.0
-				TiXmlElement * confElement3 = new TiXmlElement( "CurrentCardDeckStyle" );
-				config->LinkEndChild( confElement3 );
-				confElement3->SetAttribute("value", "");
+			if (configRev == 98)
+			{ // this means 1.0
+				QDomElement confElement3 = newDoc.createElement("CurrentCardDeckStyle");
+				config.appendChild(confElement3);
+				confElement3.setAttribute("value", "");
 				noUpdateElemtsList.push_back("CurrentCardDeckStyle");
 			}
 			///////// VERSION HACK SECTION ///////////////////////
 
-			TiXmlHandle oldDocHandle( &oldDoc );
+			for (i = 0; i < configList.size(); i++)
+			{
 
-			for (i=0; i<configList.size(); i++) {
+				QDomElement oldConf = oldDoc.documentElement().firstChildElement("Configuration").firstChildElement(QString::fromStdString(configList[i].name));
 
-				TiXmlElement* oldConf = oldDocHandle.FirstChild( "PokerTH" ).FirstChild( "Configuration" ).FirstChild( configList[i].name ).ToElement();
-
-				if ( oldConf ) { // if element is already there --> take over the saved values
+				if (!oldConf.isNull())
+				{ // if element is already there --> take over the saved values
 
 					// dont update ConfigRevision and AppDataDir AND possible hacked Config-Elements becaus it was already set ^^
-					if(count(noUpdateElemtsList.begin(), noUpdateElemtsList.end(), configList[i].name) == 0) {
+					if (count(noUpdateElemtsList.begin(), noUpdateElemtsList.end(), configList[i].name) == 0)
+					{
 
-						TiXmlElement *tmpElement = new TiXmlElement(configList[i].name);
-						config->LinkEndChild( tmpElement );
+						QDomElement tmpElement = newDoc.createElement(QString::fromStdString(configList[i].name));
+						config.appendChild(tmpElement);
 
-						const char *tmpStr1 = oldConf->Attribute("value");
-						if (tmpStr1) tempString1 = tmpStr1;
-						tmpElement->SetAttribute("value", tempString1);
+						QByteArray ba = oldConf.attribute("value").toLocal8Bit();
+						const char *tmpStr1 = ba.data();
 
-						//for lists copy elements
-						const char *tmpStr2 = oldConf->Attribute("type");
-						if (tmpStr2) {
+						if (tmpStr1)
+							tempString1 = tmpStr1;
+						tmpElement.setAttribute("value", QString::fromStdString(tempString1));
+
+						// for lists copy elements
+						QByteArray ba2 = oldConf.attribute("type").toLocal8Bit();
+						const char *tmpStr2 = ba2.data();
+
+						if (tmpStr2)
+						{
 							tempString2 = tmpStr2;
-							if(tempString2 == "list") {
+							if (tempString2 == "list")
+							{
 
 								list<string> tempStringList2;
 
-								TiXmlElement* oldConfList = oldDocHandle.FirstChild( "PokerTH" ).FirstChild( "Configuration" ).FirstChild( configList[i].name ).FirstChild().ToElement();
+								QDomElement oldConfList = oldDoc.documentElement().firstChildElement("Configuration").firstChildElement(QString::fromStdString(configList[i].name));
 
-								for( ; oldConfList; oldConfList=oldConfList->NextSiblingElement()) {
-									tempStringList2.push_back(oldConfList->Attribute("value"));
+								for (QDomElement n = oldConfList.firstChildElement(); !n.isNull(); n = n.nextSiblingElement())
+								{
+									tempStringList2.push_back(n.attribute("value").toStdString());
 								}
 
-								tmpElement->SetAttribute("type", "list");
+								tmpElement.setAttribute("type", "list");
 								list<string> tempList = tempStringList2;
 								list<string>::iterator it;
-								for(it = tempList.begin(); it != tempList.end(); ++it) {
+								for (it = tempList.begin(); it != tempList.end(); ++it)
+								{
 
-									TiXmlElement *tmpSubElement = new TiXmlElement(tempString1);
-									tmpElement->LinkEndChild( tmpSubElement );
-									tmpSubElement->SetAttribute("value", *it);
+									QDomElement tmpSubElement = newDoc.createElement(QString::fromStdString(tempString1));
+									tmpElement.appendChild(tmpSubElement);
+									tmpSubElement.setAttribute("value", QString::fromStdString(*it));
 								}
 							}
 						}
 					}
-				} else {
-					// if element is not there --> set it with defaultValue
-					TiXmlElement *tmpElement = new TiXmlElement(configList[i].name);
-					config->LinkEndChild( tmpElement );
-					tmpElement->SetAttribute("value", myQtToolsInterface->stringToUtf8(configList[i].defaultValue));
+				}
+				else
+				{
+					QDomElement tmpElement = newDoc.createElement(QString::fromStdString(configList[i].name));
+					config.appendChild(tmpElement);
+					tmpElement.setAttribute("value", QString::fromStdString(configList[i].defaultValue));
 
-					if(configList[i].type == CONFIG_TYPE_INT_LIST || configBufferList[i].type == CONFIG_TYPE_STRING_LIST) {
+					if (configList[i].type == CONFIG_TYPE_INT_LIST || configBufferList[i].type == CONFIG_TYPE_STRING_LIST)
+					{
 
-						tmpElement->SetAttribute("type", "list");
+						tmpElement.setAttribute("type", "list");
 						list<string> tempList = configList[i].defaultListValue;
 						list<string>::iterator it;
-						for(it = tempList.begin(); it != tempList.end(); ++it) {
+						// for(it = tempList.begin(); it != tempList.end(); ++it) {
 
-							TiXmlElement *tmpSubElement = new TiXmlElement(configList[i].defaultValue);
-							tmpElement->LinkEndChild( tmpSubElement );
-							tmpSubElement->SetAttribute("value", *it);
+						for (it = tempList.begin(); it != tempList.end(); ++it)
+						{
+
+							QDomElement tmpSubElement = newDoc.createElement(QString::fromStdString(configList[i].defaultValue));
+							tmpElement.appendChild(tmpSubElement);
+							tmpSubElement.setAttribute("value", QString::fromStdString(*it));
 						}
 					}
 				}
 			}
-			newDoc.SaveFile( configFileName );
-		} else {
+			QFile file(QString::fromStdString(configFileName));
+			if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+			{
+				qDebug("Failed to open file for writing.");
+			}
+			else
+			{
+				QTextStream stream(&file);
+				stream << newDoc.toString();
+			}
+			file.close();
+		}
+		else
+		{
 			LOG_ERROR("Cannot update config file: Unable to load configuration.");
 		}
-
-
 	}
 }
 
@@ -678,9 +780,11 @@ string ConfigFile::readConfigString(string varName) const
 	size_t i;
 	string tempString("");
 
-	for (i=0; i<configBufferList.size(); i++) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
 
-		if (configBufferList[i].name == varName) {
+		if (configBufferList[i].name == varName)
+		{
 			tempString = configBufferList[i].defaultValue;
 		}
 	}
@@ -694,17 +798,19 @@ int ConfigFile::readConfigInt(string varName) const
 
 	size_t i;
 	string tempString("");
-	int tempInt=0;
+	int tempInt = 0;
 
-	for (i=0; i<configBufferList.size(); i++) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
 
-		if (configBufferList[i].name == varName) {
+		if (configBufferList[i].name == varName)
+		{
 			tempString = configBufferList[i].defaultValue;
 		}
 	}
 
 	istringstream isst;
-	isst.str (tempString);
+	isst.str(tempString);
 	isst >> tempInt;
 
 	return tempInt;
@@ -718,9 +824,11 @@ list<int> ConfigFile::readConfigIntList(string varName) const
 	list<string> tempStringList;
 	list<int> tempIntList;
 
-	for (i=0; i<configBufferList.size(); i++) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
 
-		if (configBufferList[i].name == varName) {
+		if (configBufferList[i].name == varName)
+		{
 			tempStringList = configBufferList[i].defaultListValue;
 		}
 	}
@@ -728,7 +836,8 @@ list<int> ConfigFile::readConfigIntList(string varName) const
 	istringstream isst;
 	int tempInt;
 	list<string>::iterator it;
-	for(it = tempStringList.begin(); it != tempStringList.end(); ++it) {
+	for (it = tempStringList.begin(); it != tempStringList.end(); ++it)
+	{
 
 		isst.str(*it);
 		isst >> tempInt;
@@ -747,9 +856,11 @@ list<string> ConfigFile::readConfigStringList(string varName) const
 	size_t i;
 	list<string> tempStringList;
 
-	for (i=0; i<configBufferList.size(); i++) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
 
-		if (configBufferList[i].name == varName) {
+		if (configBufferList[i].name == varName)
+		{
 			tempStringList = configBufferList[i].defaultListValue;
 		}
 	}
@@ -764,9 +875,11 @@ void ConfigFile::writeConfigInt(string varName, int varCont)
 	size_t i;
 	ostringstream intToString;
 
-	for (i=0; i<configBufferList.size(); i++) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
 
-		if (configBufferList[i].name == varName) {
+		if (configBufferList[i].name == varName)
+		{
 			intToString << varCont;
 			configBufferList[i].defaultValue = intToString.str();
 		}
@@ -781,11 +894,14 @@ void ConfigFile::writeConfigIntList(string varName, list<int> varCont)
 	ostringstream intToString;
 	list<string> stringList;
 
-	for (i=0; i<configBufferList.size(); i++) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
 
-		if (configBufferList[i].name == varName) {
+		if (configBufferList[i].name == varName)
+		{
 			list<int>::iterator it;
-			for(it = varCont.begin(); it != varCont.end(); ++it) {
+			for (it = varCont.begin(); it != varCont.end(); ++it)
+			{
 
 				intToString << (*it);
 				stringList.push_back(intToString.str());
@@ -803,12 +919,13 @@ void ConfigFile::writeConfigString(string varName, string varCont)
 	boost::recursive_mutex::scoped_lock lock(m_configMutex);
 
 	size_t i;
-	for (i=0; i<configBufferList.size(); i++) {
-		if (configBufferList[i].name == varName) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
+		if (configBufferList[i].name == varName)
+		{
 			configBufferList[i].defaultValue = varCont;
 		}
 	}
-
 }
 
 void ConfigFile::writeConfigStringList(string varName, list<string> varCont)
@@ -816,9 +933,11 @@ void ConfigFile::writeConfigStringList(string varName, list<string> varCont)
 	boost::recursive_mutex::scoped_lock lock(m_configMutex);
 
 	size_t i;
-	for (i=0; i<configBufferList.size(); i++) {
+	for (i = 0; i < configBufferList.size(); i++)
+	{
 
-		if (configBufferList[i].name == varName) {
+		if (configBufferList[i].name == varName)
+		{
 			configBufferList[i].defaultListValue = varCont;
 		}
 	}

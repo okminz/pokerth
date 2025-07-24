@@ -112,7 +112,7 @@ sendMessage(tcp::socket &socket, boost::shared_ptr<NetPacket> packet)
 {
 	bool retVal = false;
 	if (packet) {
-		uint32_t packetSize = packet->GetMsg()->ByteSize();
+		uint32_t packetSize = packet->GetMsg()->ByteSizeLong();
 		google::protobuf::uint8 *buf = new google::protobuf::uint8[packetSize + NET_HEADER_SIZE];
 		*((uint32_t *)buf) = htonl(packetSize);
 		packet->GetMsg()->SerializeWithCachedSizesToArray(&buf[NET_HEADER_SIZE]);
@@ -150,7 +150,7 @@ main(int argc, char *argv[])
 			return 1;
 		}
 
-		string server(vm["server"].as<string>());
+		string server = vm["server"].as<string>();
 		string port = vm["port"].as<string>();
 		int mode = vm["mode"].as<int>();
 		string username(vm["username"].as<string>());
@@ -175,17 +175,12 @@ main(int argc, char *argv[])
 
 		// Connect to the PokerTH server.
 		boost::timers::portable::microsec_timer perfTimer;
-		boost::asio::io_service io_service;
-		tcp::resolver resolver(io_service);
-		tcp::resolver::query query(server, port);
-		tcp::resolver::iterator endpoint_iterator = resolver.resolve(query);
-		tcp::resolver::iterator end;
-		tcp::socket socket(io_service);
-		boost::system::error_code error = boost::asio::error::host_not_found;
-		while (error && endpoint_iterator != end) {
-			socket.close();
-			socket.connect(*endpoint_iterator++, error);
-		}
+		boost::asio::io_context io_service;
+		boost::asio::ip::tcp::socket socket(io_service);
+		boost::asio::ip::tcp::endpoint endpoint(boost::asio::ip::make_address(server), std::stoi( port ));
+		boost::system::error_code error;
+		socket.connect(endpoint, error);
+
 		if (error) {
 			cout << "Connect failed" << endl;
 			return 1;

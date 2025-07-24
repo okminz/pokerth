@@ -31,7 +31,7 @@
 
 #include <net/chatcleanermanager.h>
 #include <net/asiosendbuffer.h>
-#include <boost/bind.hpp>
+#include <boost/bind/bind.hpp>
 #include <core/loghelper.h>
 #include <third_party/protobuf/chatcleaner.pb.h>
 
@@ -41,7 +41,7 @@ using namespace std;
 using boost::asio::ip::tcp;
 
 
-ChatCleanerManager::ChatCleanerManager(ChatCleanerCallback &cb, boost::shared_ptr<boost::asio::io_service> ioService)
+ChatCleanerManager::ChatCleanerManager(ChatCleanerCallback &cb, boost::shared_ptr<boost::asio::io_context> ioService)
 	: m_callback(cb), m_ioService(ioService), m_connected(false), m_curRequestId(0), m_serverPort(0), m_useIpv6(false),
 	  m_recvBufUsed(0)
 {
@@ -78,10 +78,10 @@ ChatCleanerManager::ReInit()
 
 	ostringstream portStr;
 	portStr << m_serverPort;
-	boost::asio::ip::tcp::resolver::query q(m_serverAddr, portStr.str());
 
 	m_resolver->async_resolve(
-		q,
+		m_serverAddr,
+		portStr.str(),
 		boost::bind(&ChatCleanerManager::HandleResolve,
 					shared_from_this(),
 					boost::asio::placeholders::error,
@@ -117,16 +117,18 @@ ChatCleanerManager::HandleGameChatText(unsigned gameId, unsigned playerId, const
 
 void
 ChatCleanerManager::HandleResolve(const boost::system::error_code& ec,
-								  boost::asio::ip::tcp::resolver::iterator endpoint_iterator)
+								  boost::asio::ip::tcp::resolver::results_type endpoint_range)
 {
 	if (!ec) {
-		boost::asio::ip::tcp::endpoint endpoint = *endpoint_iterator;
+		boost::asio::ip::basic_resolver_iterator endpoint_iterator = endpoint_range.begin();
+		boost::asio::ip::tcp::endpoint endpoint = endpoint_iterator->endpoint();
 		m_socket->async_connect(
 			endpoint,
 			boost::bind(&ChatCleanerManager::HandleConnect,
 						shared_from_this(),
 						boost::asio::placeholders::error,
-						++endpoint_iterator));
+						++endpoint_iterator,
+						endpoint_range));
 	} else if (ec != boost::asio::error::operation_aborted) {
 		LOG_ERROR("Could not resolve chat cleaner server.");
 	}
@@ -134,7 +136,8 @@ ChatCleanerManager::HandleResolve(const boost::system::error_code& ec,
 
 void
 ChatCleanerManager::HandleConnect(const boost::system::error_code& ec,
-								  boost::asio::ip::tcp::resolver::iterator endpoint_iterator)
+								  boost::asio::ip::basic_resolver_iterator<boost::asio::ip::tcp> endpoint_iterator,
+								  boost::asio::ip::tcp::resolver::results_type endpoint_range)
 {
 	if (!ec) {
 		boost::shared_ptr<ChatCleanerMessage> tmpInit(ChatCleanerMessage::default_instance().New());
@@ -151,17 +154,18 @@ ChatCleanerManager::HandleConnect(const boost::system::error_code& ec,
 				boost::asio::placeholders::error,
 				boost::asio::placeholders::bytes_transferred));
 	} else if (ec != boost::asio::error::operation_aborted) {
-		if (endpoint_iterator != boost::asio::ip::tcp::resolver::iterator()) {
+		if (endpoint_iterator != endpoint_range.end()) {
 			// Try next resolve entry.
 			boost::system::error_code ec;
 			m_socket->close(ec);
-			boost::asio::ip::tcp::endpoint endpoint = *endpoint_iterator;
+			boost::asio::ip::tcp::endpoint endpoint = endpoint_iterator->endpoint();
 			m_socket->async_connect(
 				endpoint,
 				boost::bind(&ChatCleanerManager::HandleConnect,
 							shared_from_this(),
 							boost::asio::placeholders::error,
-							++endpoint_iterator));
+							++endpoint_iterator,
+							endpoint_range));
 		} else
 			LOG_ERROR("Could not connect to chat cleaner server.");
 	}
@@ -269,7 +273,7 @@ ChatCleanerManager::HandleMessage(ChatCleanerMessage &msg)
 void
 ChatCleanerManager::SendMessageToServer(ChatCleanerMessage &msg)
 {
-	uint32_t packetSize = msg.ByteSize();
+	uint32_t packetSize = msg.ByteSizeLong();
 	google::protobuf::uint8 *buf = new google::protobuf::uint8[packetSize + CLEANER_NET_HEADER_SIZE];
 	*((uint32_t *)buf) = htonl(packetSize);
 	msg.SerializeWithCachedSizesToArray(&buf[CLEANER_NET_HEADER_SIZE]);

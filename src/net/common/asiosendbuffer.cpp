@@ -30,12 +30,16 @@
  *****************************************************************************/
 
 #include <boost/asio.hpp>
-#include <boost/bind.hpp>
+#include <boost/bind/bind.hpp>
 
 #include <net/asiosendbuffer.h>
 #include <net/sessiondata.h>
 #include <net/netpacket.h>
+#if BOOST_VERSION >= 108400
+#include <boost/core/invoke_swap.hpp>
+#else
 #include <boost/swap.hpp>
+#endif
 
 using namespace std;
 
@@ -81,9 +85,15 @@ AsioSendBuffer::AsyncSendNextPacket(boost::shared_ptr<boost::asio::ip::tcp::sock
 {
 	if (!curWriteBufUsed) {
 		// Swap buffers and send data.
+#if BOOST_VERSION >= 108400
+		boost::core::invoke_swap(curWriteBuf, sendBuf);
+		boost::core::invoke_swap(curWriteBufAllocated, sendBufAllocated);
+		boost::core::invoke_swap(curWriteBufUsed, sendBufUsed);
+#else
 		boost::swap(curWriteBuf, sendBuf);
 		boost::swap(curWriteBufAllocated, sendBufAllocated);
 		boost::swap(curWriteBufUsed, sendBufUsed);
+#endif
 		if (curWriteBufUsed) {
 			boost::asio::async_write(
 				*socket,
@@ -101,7 +111,7 @@ AsioSendBuffer::AsyncSendNextPacket(boost::shared_ptr<boost::asio::ip::tcp::sock
 void
 AsioSendBuffer::InternalStorePacket(boost::shared_ptr<SessionData> /*session*/, boost::shared_ptr<NetPacket> packet)
 {
-	uint32_t packetSize = packet->GetMsg()->ByteSize();
+	uint32_t packetSize = packet->GetMsg()->ByteSizeLong();
 	google::protobuf::uint8 *buf = new google::protobuf::uint8[packetSize + NET_HEADER_SIZE];
 	*((uint32_t *)buf) = htonl(packetSize);
 	packet->GetMsg()->SerializeWithCachedSizesToArray(&buf[NET_HEADER_SIZE]);

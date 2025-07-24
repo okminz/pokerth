@@ -38,7 +38,7 @@
 #include <net/socket_startup.h>
 #include <core/loghelper.h>
 
-#include <boost/bind.hpp>
+#include <boost/bind/bind.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 
 #define SERVER_RESTART_IRC_BOT_INTERVAL_SEC			86400	// 1 day
@@ -51,7 +51,7 @@ using namespace std::chrono;
 using namespace boost::chrono;
 #endif
 
-ServerLobbyBot::ServerLobbyBot(boost::shared_ptr<boost::asio::io_service> ioService)
+ServerLobbyBot::ServerLobbyBot(boost::shared_ptr<boost::asio::io_context> ioService)
 	: m_reconnectTimer(*ioService)
 {
 }
@@ -115,8 +115,7 @@ ServerLobbyBot::Run()
 {
 	if (m_ircLobbyThread) {
 		// Initialise the reconnect timer.
-		m_reconnectTimer.expires_from_now(
-			seconds(SERVER_RESTART_IRC_BOT_INTERVAL_SEC));
+		m_reconnectTimer.expires_after(seconds(SERVER_RESTART_IRC_BOT_INTERVAL_SEC));
 		m_reconnectTimer.async_wait(
 			boost::bind(
 				&ServerLobbyBot::Reconnect, shared_from_this(), boost::asio::placeholders::error));
@@ -137,8 +136,7 @@ ServerLobbyBot::Reconnect(const boost::system::error_code& ec)
 				m_ircLobbyThread = tmpIrcThread;
 			}
 		}
-		m_reconnectTimer.expires_from_now(
-			seconds(SERVER_RESTART_IRC_BOT_INTERVAL_SEC));
+		m_reconnectTimer.expires_after(seconds(SERVER_RESTART_IRC_BOT_INTERVAL_SEC));
 		m_reconnectTimer.async_wait(
 			boost::bind(
 				&ServerLobbyBot::Reconnect, shared_from_this(), boost::asio::placeholders::error));
